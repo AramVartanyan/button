@@ -341,7 +341,8 @@ esp_err_t iot_button_set_serial_cb(button_handle_t btn_handle, uint32_t start_af
     btn->press_serial_cb.cb = cb;
     btn->press_serial_cb.interval = interval_tick;
     btn->press_serial_cb.pbtn = btn;
-    //Bug fix. This row must be removed.
+    // Do not start the timer here: xTimerChangePeriod() starts a dormant timer.
+    // The period is set on every press in button_tap_psh_cb().
     //xTimerChangePeriod(btn->press_serial_cb.tmr, btn->serial_thres_sec*1000 / portTICK_PERIOD_MS, portMAX_DELAY);
     return ESP_OK;
 }
