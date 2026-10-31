@@ -341,7 +341,8 @@ esp_err_t iot_button_set_serial_cb(button_handle_t btn_handle, uint32_t start_af
     btn->press_serial_cb.cb = cb;
     btn->press_serial_cb.interval = interval_tick;
     btn->press_serial_cb.pbtn = btn;
-    xTimerChangePeriod(btn->press_serial_cb.tmr, btn->serial_thres_sec*1000 / portTICK_PERIOD_MS, portMAX_DELAY);
+    //Bug fix. This row must be removed.
+    //xTimerChangePeriod(btn->press_serial_cb.tmr, btn->serial_thres_sec*1000 / portTICK_PERIOD_MS, portMAX_DELAY);
     return ESP_OK;
 }
 
@@ -360,7 +361,8 @@ esp_err_t iot_button_set_evt_cb(button_handle_t btn_handle, button_cb_type_t typ
         btn->tap_rls_cb.cb = cb;
         btn->tap_rls_cb.interval = BUTTON_GLITCH_FILTER_TIME_MS / portTICK_PERIOD_MS;
         btn->tap_rls_cb.pbtn = btn;
-        xTimerChangePeriod(btn->tap_rls_cb.tmr, btn->tap_psh_cb.interval, portMAX_DELAY);
+        //Fixed typo
+        xTimerChangePeriod(btn->tap_rls_cb.tmr, btn->tap_rls_cb.interval, portMAX_DELAY);
     } else if (type == BUTTON_CB_TAP) {
         btn->tap_short_cb.arg = arg;
         btn->tap_short_cb.cb = cb;
