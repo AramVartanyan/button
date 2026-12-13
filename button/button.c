@@ -3,7 +3,7 @@
  *
  * Copyright (c) 2015 <ESPRESSIF SYSTEMS (SHANGHAI) PTE LTD>
  *
- * Permission is hereby granted for use on ESPRESSIF SYSTEMS ESP8266 only, in which case,
+ * Permission is hereby granted for use on ESPRESSIF SYSTEMS products only, in which case,
  * it is free of charge, to any person obtaining a copy of this software and associated
  * documentation files (the "Software"), to deal in the Software without restriction, including
  * without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
@@ -23,6 +23,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
@@ -78,6 +79,13 @@ static uint8_t is_isr_installed = 0;
 #define BUTTON_GLITCH_FILTER_TIME_MS   CONFIG_IO_GLITCH_FILTER_TIME_MS
 static const char* TAG = "button";
 
+// Timer callbacks run in the FreeRTOS timer task. A timer command posted from
+// there must not wait: if the timer queue is full, waiting would block the
+// timer task on its own queue forever and stop every software timer. With no
+// wait the command is dropped instead; in normal operation the queue has room
+// and nothing changes.
+#define BUTTON_TMR_CB_WAIT  0
+
 static void button_press_cb(TimerHandle_t tmr)
 {
     button_cb_t* btn_cb = (button_cb_t*) pvTimerGetTimerID(tmr);
@@ -99,7 +107,7 @@ static void button_tap_psh_cb(TimerHandle_t tmr)
 {
     button_cb_t* btn_cb = (button_cb_t*) pvTimerGetTimerID(tmr);
     button_dev_t* btn = btn_cb->pbtn;
-    xTimerStop(btn->tap_rls_cb.tmr, portMAX_DELAY);
+    xTimerStop(btn->tap_rls_cb.tmr, BUTTON_TMR_CB_WAIT);
     int lv = gpio_get_level(btn->io_num);
 
     if (btn->active_level == lv) {
@@ -108,15 +116,15 @@ static void button_tap_psh_cb(TimerHandle_t tmr)
         if (btn->ignore_first_push) {
             btn->ignore_first_push = false;
             btn->state = BUTTON_STATE_PUSH;
-            xTimerStop(btn->tap_rls_cb.tmr, portMAX_DELAY);
+            xTimerStop(btn->tap_rls_cb.tmr, BUTTON_TMR_CB_WAIT);
             return;
         }
         
         // True implies key is pressed
         btn->state = BUTTON_STATE_PUSH;
         if (btn->press_serial_cb.tmr) {
-            xTimerChangePeriod(btn->press_serial_cb.tmr, btn->serial_thres_sec*1000 / portTICK_PERIOD_MS, portMAX_DELAY);
-            xTimerReset(btn->press_serial_cb.tmr, portMAX_DELAY);
+            xTimerChangePeriod(btn->press_serial_cb.tmr, btn->serial_thres_sec*1000 / portTICK_PERIOD_MS, BUTTON_TMR_CB_WAIT);
+            xTimerReset(btn->press_serial_cb.tmr, BUTTON_TMR_CB_WAIT);
         }
         if (btn->tap_psh_cb.cb) {
             btn->tap_psh_cb.cb(btn->tap_psh_cb.arg);
@@ -124,8 +132,8 @@ static void button_tap_psh_cb(TimerHandle_t tmr)
     } else {
         // 50ms, check if this is a real key up
         if (btn->tap_rls_cb.tmr) {
-            xTimerStop(btn->tap_rls_cb.tmr, portMAX_DELAY);
-            xTimerReset(btn->tap_rls_cb.tmr, portMAX_DELAY);
+            xTimerStop(btn->tap_rls_cb.tmr, BUTTON_TMR_CB_WAIT);
+            xTimerReset(btn->tap_rls_cb.tmr, BUTTON_TMR_CB_WAIT);
         }
     }
 }
@@ -134,7 +142,7 @@ static void button_tap_rls_cb(TimerHandle_t tmr)
 {
     button_cb_t* btn_cb = (button_cb_t*) pvTimerGetTimerID(tmr);
     button_dev_t* btn = btn_cb->pbtn;
-    xTimerStop(btn->tap_rls_cb.tmr, portMAX_DELAY);
+    xTimerStop(btn->tap_rls_cb.tmr, BUTTON_TMR_CB_WAIT);
     if (btn->active_level == gpio_get_level(btn->io_num)) {
 
     } else {
@@ -142,7 +150,7 @@ static void button_tap_rls_cb(TimerHandle_t tmr)
         button_cb_t *pcb = btn->cb_head;
         while (pcb != NULL) {
             if (pcb->tmr != NULL) {
-                xTimerStop(pcb->tmr, portMAX_DELAY);
+                xTimerStop(pcb->tmr, BUTTON_TMR_CB_WAIT);
             }
             pcb = pcb->next_cb;
         }
@@ -153,8 +161,8 @@ static void button_tap_rls_cb(TimerHandle_t tmr)
             xQueueReceive(btn->argq, &arg, 0);
             task(arg);
         }
-        if (btn->press_serial_cb.tmr && btn->press_serial_cb.tmr != NULL) {
-            xTimerStop(btn->press_serial_cb.tmr, portMAX_DELAY);
+        if (btn->press_serial_cb.tmr) {
+            xTimerStop(btn->press_serial_cb.tmr, BUTTON_TMR_CB_WAIT);
         }
         if (btn->tap_short_cb.cb && btn->state == BUTTON_STATE_PUSH) {
             btn->tap_short_cb.cb(btn->tap_short_cb.arg);
@@ -172,8 +180,8 @@ static void button_press_serial_cb(TimerHandle_t tmr)
     if (btn->press_serial_cb.cb) {
         btn->press_serial_cb.cb(btn->press_serial_cb.arg);
     }
-    xTimerChangePeriod(btn->press_serial_cb.tmr, btn->press_serial_cb.interval, portMAX_DELAY);
-    xTimerReset(btn->press_serial_cb.tmr, portMAX_DELAY);
+    xTimerChangePeriod(btn->press_serial_cb.tmr, btn->press_serial_cb.interval, BUTTON_TMR_CB_WAIT);
+    xTimerReset(btn->press_serial_cb.tmr, BUTTON_TMR_CB_WAIT);
 }
 
 static void button_gpio_isr_handler(void* arg)
@@ -235,6 +243,12 @@ esp_err_t iot_button_delete(button_handle_t btn_handle)
         free(pcb);
         pcb = cb_next;
     }
+    if (btn->taskq) {
+        vQueueDelete(btn->taskq);
+    }
+    if (btn->argq) {
+        vQueueDelete(btn->argq);
+    }
     free(btn);
     return ESP_OK;
 }
@@ -262,6 +276,19 @@ button_handle_t iot_button_create(gpio_num_t gpio_num, button_active_t active_le
     btn->tap_psh_cb.pbtn = btn;
     btn->tap_psh_cb.tmr = xTimerCreate("btn_psh_tmr", btn->tap_psh_cb.interval, pdFALSE,
             &btn->tap_psh_cb, button_tap_psh_cb);
+    if (!btn->taskq || !btn->argq || !btn->tap_rls_cb.tmr || !btn->tap_psh_cb.tmr) {
+        ESP_LOGE(TAG, "create: out of memory (queues / timers)");
+        button_free_tmr(&btn->tap_rls_cb.tmr);
+        button_free_tmr(&btn->tap_psh_cb.tmr);
+        if (btn->taskq) {
+            vQueueDelete(btn->taskq);
+        }
+        if (btn->argq) {
+            vQueueDelete(btn->argq);
+        }
+        free(btn);
+        return NULL;
+    }
     
     //Solving the error
     if (!is_isr_installed) {
@@ -270,10 +297,12 @@ button_handle_t iot_button_create(gpio_num_t gpio_num, button_active_t active_le
     }
     
     //gpio_install_isr_service(0);
-    gpio_config_t gpio_conf;
+    // Zeroed: fields not set here (e.g. the input hysteresis on newer chips)
+    // take their default instead of whatever was on the stack.
+    gpio_config_t gpio_conf = { 0 };
     gpio_conf.intr_type = GPIO_INTR_ANYEDGE;
     gpio_conf.mode = GPIO_MODE_INPUT;
-    gpio_conf.pin_bit_mask = (1 << gpio_num);
+    gpio_conf.pin_bit_mask = (1ULL << gpio_num);
     
     //change for APRIMS Relayt input
     if (active_level) {
@@ -300,6 +329,11 @@ button_handle_t iot_button_create(gpio_num_t gpio_num, button_active_t active_le
     gpio_intr_enable(gpio_num);
 #endif
 
+    // Button already active at start (e.g. a door sensor that reads "closed"):
+    // the first push is not reported. The flag is used up by the first run of
+    // the push timer: right after start-up when a PUSH callback is set
+    // (iot_button_set_evt_cb() starts that timer), otherwise at the first real
+    // push. A release from that start-up state still ends with TAP / RELEASE.
     int initial_level = gpio_get_level(gpio_num);
     btn->ignore_first_push = (initial_level == active_level);
     if (initial_level == active_level) {
@@ -311,6 +345,7 @@ button_handle_t iot_button_create(gpio_num_t gpio_num, button_active_t active_le
 
 esp_err_t iot_button_rm_cb(button_handle_t btn_handle, button_cb_type_t type)
 {
+    POINT_ASSERT(TAG, btn_handle, ESP_ERR_INVALID_ARG);
     button_dev_t* btn = (button_dev_t*) btn_handle;
     button_cb_t* btn_cb = NULL;
     if (type == BUTTON_CB_PUSH) {
@@ -322,20 +357,27 @@ esp_err_t iot_button_rm_cb(button_handle_t btn_handle, button_cb_type_t type)
     } else if (type == BUTTON_CB_SERIAL) {
         btn_cb = &btn->press_serial_cb;
     }
+    IOT_CHECK(TAG, btn_cb != NULL, ESP_ERR_INVALID_ARG);
     btn_cb->cb = NULL;
     btn_cb->arg = NULL;
-    btn_cb->pbtn = btn;
-    button_free_tmr(&btn_cb->tmr);
+    // The push and release timers are the glitch filter of the button itself
+    // (the interrupt and the other callbacks use them): only the user callback
+    // is removed. The serial timer serves the serial callback alone.
+    if (type == BUTTON_CB_SERIAL) {
+        button_free_tmr(&btn_cb->tmr);
+    }
     return ESP_OK;
 }
 
 esp_err_t iot_button_set_serial_cb(button_handle_t btn_handle, uint32_t start_after_sec, TickType_t interval_tick, button_cb cb, void* arg)
 {
+    POINT_ASSERT(TAG, btn_handle, ESP_ERR_INVALID_ARG);
     button_dev_t* btn = (button_dev_t*) btn_handle;
     btn->serial_thres_sec = start_after_sec;
     if (btn->press_serial_cb.tmr == NULL) {
         btn->press_serial_cb.tmr = xTimerCreate("btn_serial_tmr", btn->serial_thres_sec*1000 / portTICK_PERIOD_MS,
                             pdFALSE, btn, button_press_serial_cb);
+        POINT_ASSERT(TAG, btn->press_serial_cb.tmr, ESP_ERR_NO_MEM);
     }
     btn->press_serial_cb.arg = arg;
     btn->press_serial_cb.cb = cb;
@@ -388,6 +430,11 @@ esp_err_t iot_button_add_on_press_cb(button_handle_t btn_handle, uint32_t press_
     cb_new->interval = press_sec * 1000 / portTICK_PERIOD_MS;
     cb_new->pbtn = btn;
     cb_new->tmr = xTimerCreate("btn_press_tmr", cb_new->interval, pdFALSE, cb_new, button_press_cb);
+    if (!cb_new->tmr) {
+        ESP_LOGE(TAG, "add callback: out of memory (timer)");
+        free(cb_new);
+        return ESP_ERR_NO_MEM;
+    }
     cb_new->next_cb = btn->cb_head;
     btn->cb_head = cb_new;
     return ESP_OK;
@@ -400,12 +447,17 @@ esp_err_t iot_button_add_on_release_cb(button_handle_t btn_handle, uint32_t pres
     button_dev_t* btn = (button_dev_t*) btn_handle;
     button_cb_t* cb_new = (button_cb_t*) calloc(1, sizeof(button_cb_t));
     POINT_ASSERT(TAG, cb_new, ESP_FAIL);
-    btn->taskq_on = 1;
     cb_new->arg = arg;
     cb_new->cb = cb;
     cb_new->interval = press_sec * 1000 / portTICK_PERIOD_MS;
     cb_new->pbtn = btn;
     cb_new->tmr = xTimerCreate("btn_press_tmr", cb_new->interval, pdFALSE, cb_new, button_press_cb);
+    if (!cb_new->tmr) {
+        ESP_LOGE(TAG, "add callback: out of memory (timer)");
+        free(cb_new);
+        return ESP_ERR_NO_MEM;
+    }
+    btn->taskq_on = 1;
     cb_new->next_cb = btn->cb_head;
     btn->cb_head = cb_new;
     return ESP_OK;
