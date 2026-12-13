@@ -3,7 +3,7 @@
  *
  * Copyright (c) 2015 <ESPRESSIF SYSTEMS (SHANGHAI) PTE LTD>
  *
- * Permission is hereby granted for use on ESPRESSIF SYSTEMS ESP8266 only, in which case,
+ * Permission is hereby granted for use on ESPRESSIF SYSTEMS products only, in which case,
  * it is free of charge, to any person obtaining a copy of this software and associated
  * documentation files (the "Software"), to deal in the Software without restriction, including
  * without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
@@ -72,7 +72,8 @@ button_handle_t iot_button_create(gpio_num_t gpio_num, button_active_t active_le
  *        or specify a non zero block time when accessing a queue or a semaphore.
  * @return
  *     - ESP_OK Success
- *     - ESP_FAIL Parameter error
+ *     - ESP_ERR_INVALID_ARG btn_handle is NULL
+ *     - ESP_ERR_NO_MEM the serial timer could not be created
  */
 esp_err_t iot_button_set_serial_cb(button_handle_t btn_handle, uint32_t start_after_sec, TickType_t interval_tick, button_cb cb, void* arg);
 
@@ -110,7 +111,8 @@ esp_err_t iot_button_set_evt_cb(button_handle_t btn_handle, button_cb_type_t typ
  *        or specify a non zero block time when accessing a queue or a semaphore.
  * @return
  *     - ESP_OK Success
- *     - ESP_FAIL Parameter error
+ *     - ESP_ERR_INVALID_ARG btn_handle is NULL or press_sec is 0
+ *     - ESP_FAIL / ESP_ERR_NO_MEM out of memory
  */
 esp_err_t iot_button_add_on_press_cb(button_handle_t btn_handle, uint32_t press_sec, button_cb cb, void* arg);
 
@@ -130,7 +132,8 @@ esp_err_t iot_button_add_on_press_cb(button_handle_t btn_handle, uint32_t press_
  *        or specify a non zero block time when accessing a queue or a semaphore.
  * @return
  *     - ESP_OK Success
- *     - ESP_FAIL Parameter error
+ *     - ESP_ERR_INVALID_ARG btn_handle is NULL or press_sec is 0
+ *     - ESP_FAIL / ESP_ERR_NO_MEM out of memory
  */
 esp_err_t iot_button_add_on_release_cb(button_handle_t btn_handle, uint32_t press_sec, button_cb cb, void* arg);
 
@@ -147,11 +150,16 @@ esp_err_t iot_button_delete(button_handle_t btn_handle);
 /**
  * @brief Remove callback
  *
+ * The button keeps working: for PUSH and RELEASE only the user callback is
+ * removed (their timers are the button's glitch filter); for SERIAL the serial
+ * timer is freed as well.
+ *
  * @param btn_handle The handle of the button object
  * @param type callback function event type
  *
  * @return
  *     - ESP_OK Success
+ *     - ESP_ERR_INVALID_ARG btn_handle is NULL or type is unknown
  */
 esp_err_t iot_button_rm_cb(button_handle_t btn_handle, button_cb_type_t type);
 
@@ -164,9 +172,9 @@ esp_err_t iot_button_rm_cb(button_handle_t btn_handle, button_cb_type_t type);
 /**
  * class of button
  * simple usage:
- * CButton* btn = new CButton(BUTTON_IO_NUM, BUTTON_ACTIVE_LEVEL, BUTTON_SERIAL_TRIGGER, 3);
- * btn->add_cb(BUTTON_CB_PUSH, button_tap_cb, (void*) push, 50 / portTICK_PERIOD_MS);
- * btn->add_custom_cb(5, button_press_5s_cb, NULL);
+ * CButton* btn = new CButton(BUTTON_IO_NUM, BUTTON_ACTIVE_LOW);
+ * btn->set_evt_cb(BUTTON_CB_TAP, button_tap_cb, NULL);
+ * btn->add_on_press_cb(5, button_press_5s_cb, NULL);
  * ......
  * delete btn;
  */
